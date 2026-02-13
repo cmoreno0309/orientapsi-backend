@@ -1,0 +1,234 @@
+// prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+}
+
+// ==================== ENUMS ====================
+
+enum Role {
+  PACIENTE
+  PSICOLOGO
+  ADMIN
+}
+
+enum EstadoCita {
+  PENDIENTE
+  CONFIRMADA
+  COMPLETADA
+  CANCELADA
+  NO_ASISTIO
+}
+
+enum Modalidad {
+  ONLINE
+  PRESENCIAL
+}
+
+enum EstadoPago {
+  PENDIENTE
+  COMPLETADO
+  FALLIDO
+  REEMBOLSADO
+}
+
+enum TipoPago {
+  SESION_INDIVIDUAL
+  PAQUETE_7_SESIONES
+}
+
+// ==================== MODELOS ====================
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  role      Role     @default(PACIENTE)
+  isActive  Boolean  @default(true)
+  lastLogin DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  paciente  Paciente?
+  psicologo Psicologo?
+
+  @@map("users")
+}
+
+model Paciente {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  
+  // Datos personales
+  nombre          String
+  apellidos       String
+  fechaNacimiento DateTime
+  telefono        String
+  genero          String?
+  
+  // Screening
+  rangoEdad       String   // 'menor12', '12-17', '18+'
+  situaciones     String[] // ['ansiedad', 'duelo', etc.]
+  
+  // Tutor (si es menor)
+  tutorNombre     String?
+  tutorTelefono   String?
+  tutorEmail      String?
+  tutorRelacion   String?
+  
+  // Información clínica
+  motivoConsulta  String
+  terapiaPrevia   Boolean  @default(false)
+  medicacion      String   @default("Ninguna")
+  modalidad       Modalidad @default(ONLINE)
+  
+  // Sesiones
+  sesionesCompradas   Int @default(1)
+  sesionesCompletadas Int @default(0)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  psicologo  Psicologo? @relation(fields: [psicologoId], references: [id])
+  psicologoId String?
+  
+  citas      Cita[]
+  pagos      Pago[]
+
+  @@map("pacientes")
+}
+
+model Psicologo {
+  id          String  @id @default(cuid())
+  userId      String  @unique
+  
+  // Datos personales
+  nombre      String
+  apellidos   String?
+  telefono    String?
+  
+  // Datos académicos
+  universidad String
+  semestre    String
+  especialidad String @default("Psicología Clínica")
+  
+  // Perfil público
+  descripcion String?
+  areas       String[] // ['Ansiedad', 'TCC', 'Estrés']
+  foto        String?
+  
+  // Estadísticas
+  calificacion    Float @default(5.0)
+  numResenas      Int   @default(0)
+  
+  // Estado
+  isActive              Boolean @default(true)
+  aceptaNuevosPacientes Boolean @default(true)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pacientes      Paciente[]
+  citas          Cita[]
+  disponibilidad Disponibilidad[]
+  notasSesion    NotaSesion[]
+
+  @@map("psicologos")
+}
+
+model Disponibilidad {
+  id          String @id @default(cuid())
+  psicologoId String
+  
+  diaSemana   Int    // 0=Domingo, 1=Lunes, ..., 6=Sábado
+  horaInicio  String // "09:00"
+  horaFin     String // "17:00"
+  
+  isActive    Boolean @default(true)
+  
+  // Relaciones
+  psicologo   Psicologo @relation(fields: [psicologoId], references: [id], onDelete: Cascade)
+
+  @@map("disponibilidades")
+}
+
+model Cita {
+  id          String     @id @default(cuid())
+  pacienteId  String
+  psicologoId String
+  
+  fecha       DateTime
+  horaInicio  String     // "09:00"
+  horaFin     String     // "10:00"
+  duracion    Int        @default(60) // minutos
+  
+  numeroSesion Int
+  estado      EstadoCita @default(PENDIENTE)
+  modalidad   Modalidad  @default(ONLINE)
+  
+  linkMeet    String?
+  notas       String?    // Notas breves
+  
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  // Relaciones
+  paciente    Paciente   @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+  psicologo   Psicologo  @relation(fields: [psicologoId], references: [id], onDelete: Cascade)
+  notaSesion  NotaSesion?
+
+  @@map("citas")
+}
+
+model NotaSesion {
+  id          String   @id @default(cuid())
+  citaId      String   @unique
+  psicologoId String
+  
+  // Contenido de la nota
+  observaciones    String?  // Observaciones generales
+  estadoEmocional  String?  // Estado del paciente
+  temasAbordados   String[] // Temas tratados
+  tecnicasUsadas   String[] // Técnicas aplicadas
+  tareas           String?  // Tareas para el paciente
+  notasPrivadas    String?  // Notas solo para el psicólogo
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  cita      Cita      @relation(fields: [citaId], references: [id], onDelete: Cascade)
+  psicologo Psicologo @relation(fields: [psicologoId], references: [id])
+
+  @@map("notas_sesion")
+}
+
+model Pago {
+  id          String      @id @default(cuid())
+  pacienteId  String
+  
+  monto       Float
+  tipo        TipoPago
+  estado      EstadoPago  @default(PENDIENTE)
+  
+  // Datos de la pasarela (Mercado Pago)
+  metodoPago        String?
+  referenciaExterna String?  // ID de Mercado Pago
+  
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relaciones
+  paciente    Paciente    @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
+
+  @@map("pagos")
+}
